@@ -1,0 +1,75 @@
+name: README off-screen tests
+on:
+  push:
+    branches: [offscreen-fixes-final-ci]
+permissions:
+  contents: read
+
+jobs:
+  readme:
+    runs-on: macos-15
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: Native foundations
+            suites: settings scheme linkpolicy cas dataless editkeys filterkeys
+          - group: Preview panes
+            suites: pdfpane htmlpane mediapane qlpane imagepane diskimage richtext encoding archive
+          - group: Packaging and settings
+            suites: claims rivals updates report welcome settingswindow movetoapps helper helperlink
+          - group: Viewer and large files
+            suites: viewerlatency bigfiles
+          - group: Web rendering and themes
+            suites: webcheck.py webthemes.py remoteimages.py htmlscripts.py
+          - group: Sidebar
+            suites: sidebar.py
+    name: ${{ matrix.group }}
+    env:
+      SUITES: ${{ matrix.suites }}
+      SIGN_ID: '-'
+      HELPERLINK_OPTIONAL: '1'
+      QLPANE_RENDER: '0'
+      LATENCY_TARGETS: '0'
+      PERF_TARGETS: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Prepare and run suites
+        shell: bash
+        run: |
+          if [[ "$SUITES" == *.py* ]]; then
+            python3 -m venv "$RUNNER_TEMP/spacebar-python"
+            source "$RUNNER_TEMP/spacebar-python/bin/activate"
+            python -m pip install pyobjc-framework-Quartz
+          fi
+          run_suite() {
+            local suite=$1
+            if [[ "$suite" == *.py ]]; then
+              python -u "test/$suite"
+            else
+              bash "test/$suite/run.sh"
+            fi
+          }
+          printf '| Suite | Result |\n| --- | --- |\n' >> "$GITHUB_STEP_SUMMARY"
+          git checkout --detach HEAD^
+          git rev-parse HEAD
+          sw_vers
+          result=0
+          for suite in $SUITES; do
+            echo "::group::PR $suite"
+            status=0
+            run_suite "$suite" || status=$?
+            echo "::endgroup::"
+            echo "PR $suite exit=$status"
+            if [ "$status" -ne 0 ]; then
+              result=1
+              printf '| %s | Exit %s |\n' "$suite" "$status" >> "$GITHUB_STEP_SUMMARY"
+            else
+              printf '| %s | Passed or skipped as logged |\n' "$suite" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+          exit "$result"
