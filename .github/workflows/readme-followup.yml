@@ -1,0 +1,83 @@
+name: Isolated README suite checks
+on:
+  push:
+    branches: [jsonl-readme-followup]
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: macos-15
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: Bundle claims
+            suites: claims
+          - group: Installer and updater
+            suites: updates
+          - group: Settings and related suites
+            suites: rivals report welcome settingswindow movetoapps helper helperlink
+          - group: JSON Lines editing
+            suites: jsonl
+    name: ${{ matrix.group }}
+    env:
+      SUITES: ${{ matrix.suites }}
+      SIGN_ID: '-'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Run isolated checks
+        shell: bash
+        run: |
+          git checkout --detach HEAD^
+          base=$(git rev-parse HEAD^)
+          if [[ "$SUITES" == jsonl ]]; then
+            python3 -m venv "$RUNNER_TEMP/spacebar-python"
+            source "$RUNNER_TEMP/spacebar-python/bin/activate"
+            python -m pip install pyobjc-framework-Quartz
+            PYTHONPATH=test python -u - <<'PY'
+          import os
+          import sys
+          from sidebar import Page, text_editing
+
+          page = Page()
+          results = []
+          def check(ok, name, detail=''):
+              results.append(bool(ok))
+              print(f'{"PASS" if ok else "FAIL"} {name} {detail}')
+          def view(path, root):
+              page.cmd('@root:' + root)
+              result = page.render(path)
+              page.cmd('@wait:0.3')
+              return result
+          try:
+              text_editing(page, check, page.out, view, lambda name: os.path.join(page.out, name))
+          finally:
+              page.close()
+          sys.exit(0 if results and all(results) else 1)
+          PY
+            exit
+          fi
+          result=0
+          failed=()
+          for suite in $SUITES; do
+            status=0
+            bash "test/$suite/run.sh" || status=$?
+            echo "PR $suite exit=$status"
+            if [ "$status" -ne 0 ]; then
+              result=1
+              failed+=("$suite")
+            fi
+          done
+          if [ "$result" -ne 0 ]; then
+            git reset --hard "$base"
+            for suite in "${failed[@]}"; do
+              status=0
+              bash "test/$suite/run.sh" || status=$?
+              echo "Base $suite exit=$status"
+            done
+          fi
+          exit "$result"
